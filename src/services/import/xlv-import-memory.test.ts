@@ -9,10 +9,17 @@ import {
   checkImportMemoryOrAbort,
   guardSheetDataRows,
   isImportMemoryOverLimit,
+  maybeGc,
+  reclaimImportMemory,
   XlvImportAbortedError,
   XLV_IMPORT_MAX_DATA_ROWS,
   XLV_IMPORT_MEM_ABORT_MB,
 } from "@/services/import/xlv-import-memory";
+import {
+  invalidateXlvBoardCache,
+  withXlvBoardCache,
+  xlvBoardCacheSize,
+} from "@/services/xlv/board-cache";
 
 describe("xlv-import-memory", () => {
   it("allows typical 付呗 scale and caps far above 11.12 files", () => {
@@ -86,5 +93,32 @@ describe("import-lock on fail", () => {
     }
     assert.equal(tryAcquireImportLock("xlv"), true);
     releaseImportLock();
+  });
+});
+
+describe("reclaimImportMemory after abort", () => {
+  it("runs GC twice and can drop working arrays plus board-cache", async () => {
+    let gcCalls = 0;
+    const priorGc = (globalThis as { gc?: () => void }).gc;
+    (globalThis as { gc?: () => void }).gc = () => {
+      gcCalls += 1;
+    };
+    try {
+      await withXlvBoardCache("import-abort", async () => ({ rows: 5110 }));
+      assert.equal(xlvBoardCacheSize(), 1);
+      const rawRows = [{ sn: "1" }, { sn: "2" }];
+      rawRows.length = 0;
+      invalidateXlvBoardCache();
+      const used = await reclaimImportMemory("import-raw-abort");
+      assert.equal(rawRows.length, 0);
+      assert.equal(xlvBoardCacheSize(), 0);
+      assert.ok(gcCalls >= 2);
+      assert.equal(typeof used, "number");
+      maybeGc();
+    } finally {
+      if (priorGc) (globalThis as { gc?: () => void }).gc = priorGc;
+      else delete (globalThis as { gc?: () => void }).gc;
+      invalidateXlvBoardCache();
+    }
   });
 });

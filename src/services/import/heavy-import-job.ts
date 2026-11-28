@@ -10,6 +10,7 @@ import {
 import { importPersonnelFromBuffer } from "@/services/import/personnel-importer";
 import { importN7ExcelFile } from "@/services/import/n7-excel-importer";
 import { importXlvExcelFileFromPath } from "@/services/import/xlv-excel-importer";
+import { reclaimImportMemory } from "@/services/import/xlv-import-memory";
 import { invalidateXlvBoardCache } from "@/services/xlv/board-cache";
 import { importExcelFile } from "@/services/import/excel-importer";
 import { xlvImportDoneMessage } from "@/services/import/xlv-import-summary";
@@ -420,6 +421,9 @@ async function runHeavyImportJob(jobId: string) {
       fs.unlinkSync(filePath);
     } catch {
       /* ignore */
+    }
+    if (job?.kind === "xlv") {
+      await reclaimImportMemory("heavy-job-done");
     }
     releaseImportLock();
   }

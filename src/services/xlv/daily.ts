@@ -7,7 +7,7 @@ import {
   xlvStatDateKey,
 } from "@/lib/xlv-stat-date";
 import { detectXlvWakeUpDate } from "@/lib/xlv-wake-up";
-import { loadXlvSnapshotMapAfterFollowUp } from "@/services/xlv/assessment";
+import { forEachFollowUpSnapshotChunk } from "@/services/xlv/assessment";
 import {
   assertCanViewXlv,
   buildXlvAssignedDeviceWhere,
@@ -33,6 +33,18 @@ export type XlvDailyRow = {
 };
 
 export type XlvDailyAudience = "managers" | "staff" | "self";
+
+type FollowedRow = {
+  deviceSn: string;
+  managerUserId: string | null;
+  managerName: string;
+  salesUserId: string | null;
+  operatorName: string;
+  followUpAt: Date | null;
+  sleepDays: number;
+  lastTxnDate: Date | null;
+  statDate: Date | null;
+};
 
 type FollowedDevice = {
   deviceSn: string;
@@ -105,7 +117,7 @@ async function loadFollowedDevicesWithWake(
   user: SessionUser,
   followUpAt?: { gte: Date; lte: Date }
 ): Promise<FollowedDevice[]> {
-  const rows = await db.xlvDeviceRecord.findMany({
+  const rows = (await db.xlvDeviceRecord.findMany({
     where: {
       AND: [
         buildXlvRoleWhere(user),
@@ -114,14 +126,10 @@ async function loadFollowedDevicesWithWake(
       ],
     },
     select: FOLLOWED_DEVICE_SELECT,
-  });
-
-  const snapshotMap = await loadXlvSnapshotMapAfterFollowUp(rows);
+  })) as FollowedRow[];
 
   const enriched: FollowedDevice[] = [];
-  for (const row of rows) {
-    if (!row.followUpAt) continue;
-    const snapshots = snapshotMap.get(row.deviceSn) ?? [];
+  await forEachFollowUpSnapshotChunk(rows, (row, snapshots) => {
     const wakeUpDate = detectXlvWakeUpDate(row, row.followUpAt, snapshots);
     enriched.push({
       ...row,
@@ -129,7 +137,7 @@ async function loadFollowedDevicesWithWake(
       wakeUpDate,
       woken: wakeUpDate !== null,
     });
-  }
+  });
   return enriched;
 }
 

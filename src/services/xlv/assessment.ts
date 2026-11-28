@@ -45,6 +45,9 @@ export type LoadXlvSnapshotMapOpts = {
   statDateFrom?: Date;
 };
 
+/** 单批最多拉这么多台的快照，用完即丢，避免看板一次钉死整段历史 */
+export const SNAPSHOT_DEVICE_BATCH = 80;
+
 export async function loadXlvSnapshotMap(
   deviceSns: string[],
   opts?: LoadXlvSnapshotMapOpts
@@ -82,61 +85,66 @@ export async function attachXlvInProgressMonthProgress<
   const targets = devices.filter((d) => d.qualificationStatus === "in_progress");
   if (targets.length === 0) return devices;
 
-  const snapshotMap = await loadXlvSnapshotMap(
-    targets.map((d) => d.deviceSn),
-    { statDateFrom: previousCalendarMonthStart() }
-  );
-
   const statusUpdates: { deviceSn: string; status: XlvQualificationStatus }[] = [];
+  const from = previousCalendarMonthStart();
 
-  for (const d of targets) {
-    const snaps = [...(snapshotMap.get(d.deviceSn) ?? [])];
-    const latest = snaps[snaps.length - 1];
-    if (
-      !latest ||
-      latest.cumulativeTxns < d.cumulativeTxns ||
-      latest.cumulativeUsers < d.cumulativeUsers
-    ) {
-      snaps.push({
-        deviceSn: d.deviceSn,
-        statDate: d.lastTxnDate
-          ? normalizeXlvStatDate(d.lastTxnDate)
-          : new Date(),
-        cumulativeUsers: d.cumulativeUsers,
-        cumulativeTxns: d.cumulativeTxns,
-        dailyUsers: 0,
-        dailyTxns: 0,
-        sleepDays: 0,
-        lastTxnDate: d.lastTxnDate
-          ? normalizeXlvStatDate(d.lastTxnDate)
-          : null,
+  for (let i = 0; i < targets.length; i += SNAPSHOT_DEVICE_BATCH) {
+    const chunk = targets.slice(i, i + SNAPSHOT_DEVICE_BATCH);
+    const snapshotMap = await loadXlvSnapshotMap(
+      chunk.map((d) => d.deviceSn),
+      { statDateFrom: from }
+    );
+
+    for (const d of chunk) {
+      const snaps = [...(snapshotMap.get(d.deviceSn) ?? [])];
+      const latest = snaps[snaps.length - 1];
+      if (
+        !latest ||
+        latest.cumulativeTxns < d.cumulativeTxns ||
+        latest.cumulativeUsers < d.cumulativeUsers
+      ) {
+        snaps.push({
+          deviceSn: d.deviceSn,
+          statDate: d.lastTxnDate
+            ? normalizeXlvStatDate(d.lastTxnDate)
+            : new Date(),
+          cumulativeUsers: d.cumulativeUsers,
+          cumulativeTxns: d.cumulativeTxns,
+          dailyUsers: 0,
+          dailyTxns: 0,
+          sleepDays: 0,
+          lastTxnDate: d.lastTxnDate
+            ? normalizeXlvStatDate(d.lastTxnDate)
+            : null,
+        });
+      }
+
+      const detail = getXlvQualificationDetail(
+        {
+          firstTxnDate: d.firstTxnDate
+            ? normalizeXlvStatDate(d.firstTxnDate)
+            : null,
+          lastTxnDate: d.lastTxnDate
+            ? normalizeXlvStatDate(d.lastTxnDate)
+            : null,
+          cumulativeUsers: d.cumulativeUsers,
+          cumulativeTxns: d.cumulativeTxns,
+        },
+        snaps,
+        undefined,
+        true
+      );
+      const { monthLine, gapLine } = xlvQualificationListProgress(detail);
+      if (d.qualificationStatus && detail.status !== d.qualificationStatus) {
+        d.qualificationStatus = detail.status;
+        statusUpdates.push({ deviceSn: d.deviceSn, status: detail.status });
+      }
+      Object.assign(d, {
+        monthProgressLine: monthLine,
+        qualificationGapLine: gapLine,
       });
     }
-
-    const detail = getXlvQualificationDetail(
-      {
-        firstTxnDate: d.firstTxnDate
-          ? normalizeXlvStatDate(d.firstTxnDate)
-          : null,
-        lastTxnDate: d.lastTxnDate
-          ? normalizeXlvStatDate(d.lastTxnDate)
-          : null,
-        cumulativeUsers: d.cumulativeUsers,
-        cumulativeTxns: d.cumulativeTxns,
-      },
-      snaps,
-      undefined,
-      true
-    );
-    const { monthLine, gapLine } = xlvQualificationListProgress(detail);
-    if (d.qualificationStatus && detail.status !== d.qualificationStatus) {
-      d.qualificationStatus = detail.status;
-      statusUpdates.push({ deviceSn: d.deviceSn, status: detail.status });
-    }
-    Object.assign(d, {
-      monthProgressLine: monthLine,
-      qualificationGapLine: gapLine,
-    });
+    snapshotMap.clear();
   }
 
   if (statusUpdates.length > 0) {
@@ -196,6 +204,41 @@ export async function loadXlvSnapshotMapAfterFollowUp(
 }
 
 /**
+ * 按批拉跟进后快照，访问完当前批立刻丢弃，只把访客函数的结果留下。
+ */
+export async function forEachFollowUpSnapshotChunk<
+  T extends { deviceSn: string; followUpAt: Date | null | undefined },
+>(
+  devices: T[],
+  visitor: (
+    device: NoInfer<T> & { followUpAt: Date },
+    snapshots: XlvSnapshotRow[]
+  ) => void
+): Promise<void> {
+  const items = devices
+    .filter(
+      (d): d is T & { followUpAt: Date } => d.followUpAt != null
+    )
+    .sort((a, b) => a.followUpAt.getTime() - b.followUpAt.getTime());
+
+  if (items.length === 0) return;
+
+  await enqueueSnapshotLoad(async () => {
+    for (let i = 0; i < items.length; i += SNAPSHOT_DEVICE_BATCH) {
+      const chunk = items.slice(i, i + SNAPSHOT_DEVICE_BATCH);
+      const part = await fetchSnapshotChunk(
+        chunk.map((d) => d.deviceSn),
+        chunk[0]!.followUpAt
+      );
+      for (const device of chunk) {
+        visitor(device, part.get(device.deviceSn) ?? []);
+      }
+      part.clear();
+    }
+  });
+}
+
+/**
  * 考核重算专用快照加载：与 loadXlvSnapshotMapAfterFollowUp 同思路，
  * 按考核起点分批拉取，缩短每批历史跨度。
  */
@@ -227,8 +270,6 @@ export async function loadXlvSnapshotMapForQualification(
 
 /** 进程内串行加载快照，避免 Tab 切换时多请求并发把容器打 OOM */
 let snapshotLoadGate: Promise<unknown> = Promise.resolve();
-
-const SNAPSHOT_DEVICE_BATCH = 80;
 
 const SNAPSHOT_SELECT = {
   deviceSn: true,

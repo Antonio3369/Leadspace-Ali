@@ -12,6 +12,7 @@ import {
   buildXlvRoleWhere,
 } from "@/services/xlv/xlv-scope";
 import { withXlvBoardCache } from "@/services/xlv/board-cache";
+import { withXlvQueryMemory } from "@/services/xlv/xlv-query-memory";
 
 export type XlvMonthTargetHits = {
   label: string;
@@ -73,7 +74,9 @@ export async function loadXlvMonthTargetHits(
     opts.dateTo,
   ].join(":");
   return withXlvBoardCache(key, () =>
-    computeXlvMonthTargetHits(user, opts.dateFrom, opts.dateTo)
+    withXlvQueryMemory("month-target", () =>
+      computeXlvMonthTargetHits(user, opts.dateFrom, opts.dateTo)
+    )
   );
 }
 
