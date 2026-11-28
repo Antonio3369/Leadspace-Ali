@@ -2,8 +2,8 @@
 
 const TTL_MS = 45_000;
 const MAX_ENTRIES = 3;
-/** RSS 已高时不再把大 payload 留在进程里 */
-const RSS_SKIP_CACHE_MB = 900;
+/** RSS 已高时不再把大 payload 留在进程里（给后续导入留余量） */
+const RSS_SKIP_CACHE_MB = 600;
 
 function rssMb() {
   return process.memoryUsage().rss / 1024 / 1024;
@@ -57,6 +57,9 @@ export async function withXlvBoardCache<T>(
     })
     .finally(() => {
       inFlight.delete(key);
+      if (rssMb() >= RSS_SKIP_CACHE_MB) {
+        cache.clear();
+      }
     });
 
   inFlight.set(key, pending);
@@ -65,4 +68,8 @@ export async function withXlvBoardCache<T>(
 
 export function invalidateXlvBoardCache() {
   cache.clear();
+}
+
+export function xlvBoardCacheSize() {
+  return cache.size;
 }

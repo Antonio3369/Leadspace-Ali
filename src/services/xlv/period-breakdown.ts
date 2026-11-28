@@ -4,6 +4,7 @@ import { xlvChannelLabel } from "@/lib/xlv-channel";
 import { XLV_INVENTORY_MANAGER_LABEL, xlvManagerDisplayName } from "@/lib/xlv-rules";
 import { xlvCalendarDayRange } from "@/lib/xlv-stat-date";
 import { withXlvBoardCache } from "@/services/xlv/board-cache";
+import { withXlvQueryMemory } from "@/services/xlv/xlv-query-memory";
 import {
   assertCanViewXlv,
   buildXlvOperationalDeviceWhere,
@@ -126,6 +127,8 @@ export async function loadXlvPeriodBreakdown(
     managerName ?? "",
   ].join(":");
   return withXlvBoardCache(key, () =>
-    computeXlvPeriodBreakdown(user, opts.dateFrom, opts.dateTo, managerName)
+    withXlvQueryMemory("period-breakdown", () =>
+      computeXlvPeriodBreakdown(user, opts.dateFrom, opts.dateTo, managerName)
+    )
   );
 }

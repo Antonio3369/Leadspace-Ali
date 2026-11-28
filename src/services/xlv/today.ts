@@ -200,41 +200,52 @@ async function loadXlvTodayQueues(
 
   const deviceWhere = buildTodayCandidateWhere(scopeWhere, opts?.search);
 
-  const rows = await db.xlvDeviceRecord.findMany({
-    where: deviceWhere,
-    select: TODAY_DEVICE_SELECT,
-  });
-
   const buckets: Record<XlvTodayPriority, XlvTodayDeviceItem[]> = {
     P0: [],
     P1: [],
     P2: [],
   };
   const operatorCounts = new Map<string, number>();
+  const TODAY_BATCH = 200;
+  let cursor: string | undefined;
 
-  for (const row of rows) {
-    const asOf = row.statDate ?? new Date();
-    const assessmentDaysLeft = getXlvAssessmentDaysRemaining(
-      row.firstTxnDate,
-      asOf,
-      row.relocatedAt
-    );
-    const priority = classifyXlvTodayPriority({
-      sleepDays: row.sleepDays,
-      cumulativeTxns: row.cumulativeTxns,
-      followUpDone: row.followUpDone,
-      qualificationStatus: row.qualificationStatus,
-      firstTxnDate: row.firstTxnDate,
-      assessmentDaysLeft,
+  for (;;) {
+    const batch = await db.xlvDeviceRecord.findMany({
+      where: deviceWhere,
+      select: TODAY_DEVICE_SELECT,
+      take: TODAY_BATCH,
+      orderBy: { deviceSn: "asc" },
+      ...(cursor ? { skip: 1, cursor: { deviceSn: cursor } } : {}),
     });
-    if (!priority) continue;
+    if (batch.length === 0) break;
 
-    const item = mapTodayDevice(row, priority, assessmentDaysLeft);
-    buckets[priority].push(item);
-    const operator = item.operatorName?.trim();
-    if (operator) {
-      operatorCounts.set(operator, (operatorCounts.get(operator) ?? 0) + 1);
+    for (const row of batch) {
+      const asOf = row.statDate ?? new Date();
+      const assessmentDaysLeft = getXlvAssessmentDaysRemaining(
+        row.firstTxnDate,
+        asOf,
+        row.relocatedAt
+      );
+      const priority = classifyXlvTodayPriority({
+        sleepDays: row.sleepDays,
+        cumulativeTxns: row.cumulativeTxns,
+        followUpDone: row.followUpDone,
+        qualificationStatus: row.qualificationStatus,
+        firstTxnDate: row.firstTxnDate,
+        assessmentDaysLeft,
+      });
+      if (!priority) continue;
+
+      const item = mapTodayDevice(row, priority, assessmentDaysLeft);
+      buckets[priority].push(item);
+      const operator = item.operatorName?.trim();
+      if (operator) {
+        operatorCounts.set(operator, (operatorCounts.get(operator) ?? 0) + 1);
+      }
     }
+
+    cursor = batch[batch.length - 1]!.deviceSn;
+    if (batch.length < TODAY_BATCH) break;
   }
 
   await attachXlvRelocations([...buckets.P0, ...buckets.P1, ...buckets.P2]);

@@ -1,4 +1,9 @@
 /** 限制小绿盒重查询并发，避免多 Tab 并发 OOM，又避免严格串行导致切页长时间空白 */
+import {
+  releaseXlvQueryMemory,
+  shouldReclaimXlvQueryMemory,
+} from "@/services/xlv/xlv-query-memory";
+
 
 const HEAVY_GATE_TIMEOUT_MS = 120_000;
 /** 允许 2 路重查询并行（如看板 + 待办）；原先串行会导致切 Tab 排队 30s+ */
@@ -59,5 +64,8 @@ export async function withXlvHeavyGate<T>(fn: () => Promise<T>): Promise<T> {
     );
   } finally {
     release();
+    if (shouldReclaimXlvQueryMemory()) {
+      await releaseXlvQueryMemory("heavy-gate-reclaim");
+    }
   }
 }

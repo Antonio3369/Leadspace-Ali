@@ -3,6 +3,7 @@ import { parseN7DateRange } from "@/lib/n7-date";
 import { xlvCalendarDayRange, xlvStatDateKey } from "@/lib/xlv-stat-date";
 import type { SessionUser } from "@/lib/permissions";
 import { getXlvMonthWakeUpRate } from "@/services/xlv/daily";
+import { withXlvQueryMemory } from "@/services/xlv/xlv-query-memory";
 import {
   classifyXlvAlert,
   type XlvAlertKind,
@@ -263,6 +264,15 @@ export async function getXlvDashboardPulseSummary(
   user: SessionUser,
   opts?: { dateFrom?: string | null; dateTo?: string | null }
 ): Promise<XlvDashboardPulseSummary> {
+  return withXlvQueryMemory("dashboard-pulse", () =>
+    loadXlvDashboardPulseSummary(user, opts)
+  );
+}
+
+async function loadXlvDashboardPulseSummary(
+  user: SessionUser,
+  opts?: { dateFrom?: string | null; dateTo?: string | null }
+): Promise<XlvDashboardPulseSummary> {
   const { dateFrom, dateTo } = parseN7DateRange(opts ?? {});
   if (!dateFrom || !dateTo) {
     throw new Error("请选择有效日期范围");
@@ -347,7 +357,9 @@ export async function getXlvDashboardDevicesPage(
   devices: XlvDeviceListItem[];
   hasMore: boolean;
 }> {
-  return loadXlvDashboardDevicesPage(user, opts);
+  return withXlvQueryMemory("dashboard-devices", () =>
+    loadXlvDashboardDevicesPage(user, opts)
+  );
 }
 
 async function loadXlvDashboardDevicesPage(

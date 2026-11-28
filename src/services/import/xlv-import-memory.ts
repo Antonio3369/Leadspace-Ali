@@ -85,3 +85,12 @@ export function guardSheetDataRows(
   }
   return { ok: true, dataRows };
 }
+
+/** 导入中止或结束后丢掉可达大对象并 GC，尽量让 RSS 回落 */
+export async function reclaimImportMemory(stage: string = "import-reclaim"): Promise<number> {
+  maybeGc();
+  await yieldImportTick();
+  maybeGc();
+  logImportMemoryRss(stage);
+  return rssMb();
+}

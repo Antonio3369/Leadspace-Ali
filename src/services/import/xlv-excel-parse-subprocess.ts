@@ -71,20 +71,25 @@ export async function parseXlvExcelBufferInChild(
     });
 
     child.on("close", (code) => {
-      if (code !== 0) {
-        const errText = Buffer.concat(stderrChunks).toString("utf8").trim();
-        reject(
-          new Error(
-            errText || `XLV parse worker exited with code ${code ?? "unknown"}`
-          )
-        );
-        return;
-      }
       try {
-        const json = Buffer.concat(stdoutChunks).toString("utf8");
-        resolve(decodeParseXlvResult(json));
-      } catch (err) {
-        reject(err);
+        if (code !== 0) {
+          const errText = Buffer.concat(stderrChunks).toString("utf8").trim();
+          reject(
+            new Error(
+              errText || `XLV parse worker exited with code ${code ?? "unknown"}`
+            )
+          );
+          return;
+        }
+        try {
+          const json = Buffer.concat(stdoutChunks).toString("utf8");
+          resolve(decodeParseXlvResult(json));
+        } catch (err) {
+          reject(err);
+        }
+      } finally {
+        stdoutChunks.length = 0;
+        stderrChunks.length = 0;
       }
     });
 

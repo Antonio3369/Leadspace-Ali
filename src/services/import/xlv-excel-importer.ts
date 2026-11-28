@@ -51,10 +51,12 @@ import {
   checkImportMemoryOrAbort,
   logImportMemoryRss,
   maybeGc,
+  reclaimImportMemory,
   rssMb,
   XlvImportAbortedError,
   yieldImportTick,
 } from "@/services/import/xlv-import-memory";
+import { invalidateXlvBoardCache } from "@/services/xlv/board-cache";
 
 function createId() {
   return `c${randomBytes(12).toString("hex")}`;
@@ -626,7 +628,7 @@ export async function importXlvExcelFileFromPath(
     return await importParsedXlvExcel(parsed, fileName, uploadedById, opts);
   } finally {
     buffer = null;
-    maybeGc();
+    await reclaimImportMemory("import-from-path-done");
   }
 }
 
@@ -646,11 +648,15 @@ async function importXlvExcelBuffer(
   opts?: { onProgress?: XlvImportProgress }
 ): Promise<XlvImportResult> {
   const onProgress = opts?.onProgress;
-  checkImportMemoryOrAbort();
-  await onProgress?.(16, "正在解析 Excel…");
-  const parsed = await parseXlvExcelInChildWithBuffer(buffer, fileName);
-  maybeGc();
-  return importParsedXlvExcel(parsed, fileName, uploadedById, opts);
+  try {
+    checkImportMemoryOrAbort();
+    await onProgress?.(16, "正在解析 Excel…");
+    const parsed = await parseXlvExcelInChildWithBuffer(buffer, fileName);
+    maybeGc();
+    return await importParsedXlvExcel(parsed, fileName, uploadedById, opts);
+  } finally {
+    await reclaimImportMemory("import-buffer-done");
+  }
 }
 
 async function importParsedXlvExcel(
@@ -662,6 +668,14 @@ async function importParsedXlvExcel(
   const onProgress = opts?.onProgress;
   await onProgress?.(18, `解析完成 ${parsed.rows.length.toLocaleString()} 行…`);
   logImportMemoryRss("parse-parent-received");
+  try {
+    checkImportMemoryOrAbort();
+  } catch (err) {
+    parsed.rows.length = 0;
+    invalidateXlvBoardCache();
+    await reclaimImportMemory("parse-parent-abort");
+    throw err;
+  }
   if (parsed.errors.length && parsed.rows.length === 0) {
     return {
       format: parsed.format,
@@ -698,6 +712,7 @@ async function importParsedXlvExcel(
   let updatedDevices = 0;
   let importSummary: Partial<XlvImportSummary> = {};
 
+  try {
   if (parsed.format === "raw") {
     parsed.rows.length = 0;
     maybeGc();
@@ -745,7 +760,8 @@ async function importParsedXlvExcel(
         })
         .catch(() => undefined);
       rawRows.length = 0;
-      maybeGc();
+      invalidateXlvBoardCache();
+      await reclaimImportMemory("import-raw-abort");
       throw err instanceof XlvImportAbortedError
         ? err
         : new Error(failMsg);
@@ -864,4 +880,11 @@ async function importParsedXlvExcel(
     errors: parsed.errors,
     summary,
   };
+  } finally {
+    parsed.rows.length = 0;
+    rawRows.length = 0;
+    rosterRows.length = 0;
+    assignmentRows.length = 0;
+    await reclaimImportMemory("import-parsed-done");
+  }
 }

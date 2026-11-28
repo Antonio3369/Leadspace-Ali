@@ -22,7 +22,7 @@ import {
 } from "@/lib/xlv-rules";
 import {
   buildXlvQualificationDetail,
-  loadXlvSnapshotMapAfterFollowUp,
+  forEachFollowUpSnapshotChunk,
   attachXlvInProgressMonthProgress,
 } from "@/services/xlv/assessment";
 import { syncXlvQualificationStatus } from "@/services/xlv/recompute-qualification";
@@ -43,6 +43,7 @@ import { inferXlvTxnDates } from "@/lib/xlv-txn-dates";
 import { withXlvBoardCache } from "./board-cache";
 import { mergeXlvStaffBoardIdentityRows } from "./staff-board-identity";
 import { withXlvHeavyGate } from "./xlv-heavy-gate";
+import { withXlvQueryMemory } from "./xlv-query-memory";
 import { loadSalesStockForOperator } from "./inventory/service";
 import {
   attachXlvRelocations,
@@ -232,17 +233,12 @@ async function aggregateBoardDevices(
   }
 
   if (opts?.includeFollowUpMetrics && monthFollowed.length > 0) {
-    const snapshotMap = await loadXlvSnapshotMapAfterFollowUp(monthFollowed);
-    for (const d of monthFollowed) {
-      const wakeUpDate = detectXlvWakeUpDate(
-        d,
-        d.followUpAt!,
-        snapshotMap.get(d.deviceSn) ?? []
-      );
+    await forEachFollowUpSnapshotChunk(monthFollowed, (d, snapshots) => {
+      const wakeUpDate = detectXlvWakeUpDate(d, d.followUpAt, snapshots);
       if (wakeUpDate) {
         map.get(keyFn(d))!.monthWakeUpCount += 1;
       }
-    }
+    });
   }
 
   for (const row of map.values()) {
@@ -407,6 +403,16 @@ export async function getXlvStaffBoard(
 }
 
 export async function getXlvStaffDevices(
+  user: SessionUser,
+  opts: {
+    managerKey: string;
+    staffKey: string;
+  }
+) {
+  return withXlvQueryMemory("staff-devices", () => loadXlvStaffDevices(user, opts));
+}
+
+async function loadXlvStaffDevices(
   user: SessionUser,
   opts: {
     managerKey: string;
