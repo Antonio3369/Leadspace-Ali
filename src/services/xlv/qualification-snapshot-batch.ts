@@ -1,4 +1,5 @@
 import { xlvAssessmentStartDate } from "@/lib/xlv-rules";
+import { xlvSnapshotQueryStatDateFrom } from "@/lib/xlv-stat-date";
 export type XlvDeviceQualificationInput = {
   deviceSn: string;
   firstTxnDate: Date | null;
@@ -36,7 +37,7 @@ export function planQualificationSnapshotBatches(
     const chunk = withStart.slice(i, i + batchSize);
     batches.push({
       deviceSns: chunk.map((c) => c.deviceSn),
-      statDateFrom: chunk[0]!.start,
+      statDateFrom: xlvSnapshotQueryStatDateFrom(chunk[0]!.start),
     });
   }
   for (let i = 0; i < withoutStart.length; i += batchSize) {

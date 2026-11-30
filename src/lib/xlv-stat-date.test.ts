@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import {
   normalizeXlvStatDate,
   parseXlvStatDateFromCell,
+  xlvSnapshotQueryStatDateFrom,
   xlvStatDateKey,
 } from "@/lib/xlv-stat-date";
 
@@ -73,5 +74,22 @@ describe("normalizeXlvStatDate (unchanged helpers)", () => {
       normalizeXlvStatDate("2026-11-17").toISOString(),
       "2026-11-17T00:00:00.000Z"
     );
+  });
+});
+describe("xlvSnapshotQueryStatDateFrom", () => {
+  it("includes the UTC-midnight snapshot of the same China calendar day when firstTxn is later that day", () => {
+    const firstTxn = new Date("2026-10-01T08:30:00.000Z"); // 16:30 Asia/Shanghai
+    const utcMidnight = new Date("2026-10-01T00:00:00.000Z");
+    const shanghaiMidnight = new Date("2026-09-30T16:00:00.000Z");
+    const previousUtcMidnight = new Date("2026-09-30T00:00:00.000Z");
+    const from = xlvSnapshotQueryStatDateFrom(firstTxn);
+
+    assert.equal(xlvStatDateKey(firstTxn), "2026-10-01");
+    assert.ok(utcMidnight < firstTxn, "raw timestamp gte would drop the UTC-midnight row");
+    assert.ok(shanghaiMidnight < firstTxn);
+    assert.ok(utcMidnight.getTime() >= from.getTime());
+    assert.ok(shanghaiMidnight.getTime() >= from.getTime());
+    assert.ok(previousUtcMidnight.getTime() < from.getTime());
+    assert.equal(from.toISOString(), "2026-09-30T16:00:00.000Z");
   });
 });

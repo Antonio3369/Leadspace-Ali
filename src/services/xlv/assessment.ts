@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { xlvStatDateKey } from "@/lib/xlv-stat-date";
+import { xlvSnapshotQueryStatDateFrom, xlvStatDateKey } from "@/lib/xlv-stat-date";
 import {
   assessXlvQualification,
   getXlvQualificationDetail,
@@ -252,12 +252,15 @@ async function loadXlvSnapshotMapSerial(
   deviceSns: string[],
   opts?: LoadXlvSnapshotMapOpts
 ) {
+  const statDateFrom = opts?.statDateFrom
+    ? xlvSnapshotQueryStatDateFrom(opts.statDateFrom)
+    : undefined;
   const run = async () => {
     const map = new Map<string, XlvSnapshotRow[]>();
 
     for (let i = 0; i < deviceSns.length; i += SNAPSHOT_DEVICE_BATCH) {
       const chunk = deviceSns.slice(i, i + SNAPSHOT_DEVICE_BATCH);
-      const part = await fetchSnapshotChunk(chunk, opts?.statDateFrom);
+      const part = await fetchSnapshotChunk(chunk, statDateFrom);
       for (const [deviceSn, list] of part) {
         map.set(deviceSn, list);
       }
