@@ -1,9 +1,8 @@
 import { db } from "@/lib/db";
-import { normalizeXlvStatDate, xlvStatDateKey } from "@/lib/xlv-stat-date";
+import { xlvStatDateKey } from "@/lib/xlv-stat-date";
 import {
   assessXlvQualification,
   getXlvQualificationDetail,
-  xlvQualificationListProgress,
   type XlvQualificationDetail,
   type XlvQualificationStatus,
 } from "@/lib/xlv-rules";
@@ -11,6 +10,10 @@ import {
   dedupeXlvSnapshotsByStatDate,
   enrichXlvSnapshotDailyMetrics,
 } from "@/services/xlv/snapshot-daily";
+import {
+  applyXlvListMonthProgressFromSnapshots,
+  type XlvListMonthProgressItem,
+} from "@/services/xlv/list-month-progress";
 import { planQualificationSnapshotBatches } from "@/services/xlv/qualification-snapshot-batch";
 
 export type { QualificationSnapshotBatch } from "@/services/xlv/qualification-snapshot-batch";
@@ -20,6 +23,7 @@ export {
 } from "@/services/xlv/qualification-snapshot-batch";
 
 export type { XlvQualificationDetail, XlvQualificationStatus };
+export { applyXlvListMonthProgressFromSnapshots } from "@/services/xlv/list-month-progress";
 
 export type XlvDeviceQualificationInput = {
   deviceSn: string;
@@ -67,17 +71,6 @@ function previousCalendarMonthStart(asOf = new Date()) {
   return new Date(Date.UTC(prevY, prevM - 1, 1));
 }
 
-type XlvListMonthProgressItem = {
-  deviceSn: string;
-  qualificationStatus?: XlvQualificationStatus | string;
-  firstTxnDate: string | null;
-  lastTxnDate: string | null;
-  cumulativeUsers: number;
-  cumulativeTxns: number;
-  monthProgressLine?: string;
-  qualificationGapLine?: string;
-};
-
 /** 给列表里「考核中」补当月成绩，避免把终身累计显示成进度 */
 export async function attachXlvInProgressMonthProgress<
   T extends XlvListMonthProgressItem,
@@ -85,7 +78,6 @@ export async function attachXlvInProgressMonthProgress<
   const targets = devices.filter((d) => d.qualificationStatus === "in_progress");
   if (targets.length === 0) return devices;
 
-  const statusUpdates: { deviceSn: string; status: XlvQualificationStatus }[] = [];
   const from = previousCalendarMonthStart();
 
   for (let i = 0; i < targets.length; i += SNAPSHOT_DEVICE_BATCH) {
@@ -96,73 +88,9 @@ export async function attachXlvInProgressMonthProgress<
     );
 
     for (const d of chunk) {
-      const snaps = [...(snapshotMap.get(d.deviceSn) ?? [])];
-      const latest = snaps[snaps.length - 1];
-      if (
-        !latest ||
-        latest.cumulativeTxns < d.cumulativeTxns ||
-        latest.cumulativeUsers < d.cumulativeUsers
-      ) {
-        snaps.push({
-          deviceSn: d.deviceSn,
-          statDate: d.lastTxnDate
-            ? normalizeXlvStatDate(d.lastTxnDate)
-            : new Date(),
-          cumulativeUsers: d.cumulativeUsers,
-          cumulativeTxns: d.cumulativeTxns,
-          dailyUsers: 0,
-          dailyTxns: 0,
-          sleepDays: 0,
-          lastTxnDate: d.lastTxnDate
-            ? normalizeXlvStatDate(d.lastTxnDate)
-            : null,
-        });
-      }
-
-      const detail = getXlvQualificationDetail(
-        {
-          firstTxnDate: d.firstTxnDate
-            ? normalizeXlvStatDate(d.firstTxnDate)
-            : null,
-          lastTxnDate: d.lastTxnDate
-            ? normalizeXlvStatDate(d.lastTxnDate)
-            : null,
-          cumulativeUsers: d.cumulativeUsers,
-          cumulativeTxns: d.cumulativeTxns,
-        },
-        snaps,
-        undefined,
-        true
-      );
-      const { monthLine, gapLine } = xlvQualificationListProgress(detail);
-      if (d.qualificationStatus && detail.status !== d.qualificationStatus) {
-        d.qualificationStatus = detail.status;
-        statusUpdates.push({ deviceSn: d.deviceSn, status: detail.status });
-      }
-      Object.assign(d, {
-        monthProgressLine: monthLine,
-        qualificationGapLine: gapLine,
-      });
+      applyXlvListMonthProgressFromSnapshots(d, snapshotMap.get(d.deviceSn) ?? []);
     }
     snapshotMap.clear();
-  }
-
-  if (statusUpdates.length > 0) {
-    const byStatus = new Map<XlvQualificationStatus, string[]>();
-    for (const row of statusUpdates) {
-      const list = byStatus.get(row.status) ?? [];
-      list.push(row.deviceSn);
-      byStatus.set(row.status, list);
-    }
-    const assessedAt = new Date();
-    await Promise.all(
-      [...byStatus.entries()].map(([status, sns]) =>
-        db.xlvDeviceRecord.updateMany({
-          where: { deviceSn: { in: sns } },
-          data: { qualificationStatus: status, qualificationAssessedAt: assessedAt },
-        })
-      )
-    );
   }
 
   return devices;
