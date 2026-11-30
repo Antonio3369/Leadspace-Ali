@@ -30,6 +30,18 @@ export function xlvCalendarDayRange(dateFrom: string, dateTo: string) {
   };
 }
 
+/**
+ * 快照查询下界：该中国日历日的上海零点。
+ * 比 normalizeXlvStatDate（UTC 零点）更早 8 小时，能同时包含
+ * 「UTC 零点表示该日历日」和「上海零点表示该日历日」两种入库时间戳。
+ * 考核重算不要用首笔/移机的原始时分秒做 gte，否则会丢掉同一日历日、更早的截面。
+ */
+export function xlvSnapshotQueryStatDateFrom(value: Date): Date {
+  const key = xlvStatDateKey(value);
+  if (!key) return value;
+  return new Date(`${key}T00:00:00+08:00`);
+}
+
 /** 跟进时间等真实时点：按中国自然日起止，不跟服务器 TZ */
 export function xlvShanghaiDateTimeRange(dateFrom: string, dateTo: string) {
   return {
